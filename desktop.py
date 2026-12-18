@@ -448,6 +448,7 @@ class App:
         self.f_summary = summary
         self.f_collapse_btn = collapse_btn
         self.f_body = body
+        self.f_bottom = bottom
         self.f_rate = rate_lbl
 
         menu = tk.Menu(f, tearoff=0, bg=DARK_BAR, fg=DARK_TEXT,
@@ -530,17 +531,21 @@ class App:
 
     def apply_collapsed(self, collapsed):
         self.cfg["float_collapsed"] = bool(collapsed)
+        x, y = self.float.winfo_x(), self.float.winfo_y()
         if collapsed:
             self.f_body.pack_forget()
-            self.f_collapse_btn.master.pack_forget()
+            self.f_bottom.pack_forget()
             self.f_collapse_btn.config(text="展开")
             self.f_title.config(text=" ADB 监视 (已收起)")
-            self.float.geometry("270x30")
+            self.float.geometry(f"270x30+{x}+{y}")
         else:
             self.f_body.pack(fill="both", expand=True)
-            self.f_collapse_btn.master.pack(fill="x", side="bottom")
+            self.f_bottom.pack(fill="x", side="bottom")
             self.f_collapse_btn.config(text="收起")
             self.f_title.config(text=" ADB 监视")
+            rows = max(1, len(self.float_rows))
+            height = min(56 + rows * 54, 630)
+            self.float.geometry(f"270x{height}+{x}+{y}")
         self.save_config()
 
     def show_main(self):
@@ -632,6 +637,14 @@ class App:
             if reordered:
                 refs["row"].grid(row=index, column=0, sticky="ew", padx=6, pady=2)
         self.float_order = serials
+
+        rows = max(1, len(devices))
+        if rows != getattr(self, "float_rows_count", None):
+            self.float_rows_count = rows
+            if not self.cfg.get("float_collapsed"):
+                x, y = self.float.winfo_x(), self.float.winfo_y()
+                height = min(56 + rows * 54, 630)
+                self.float.geometry(f"270x{height}+{x}+{y}")
 
         self.float_empty.grid_forget()
         self.float_error.grid_forget()

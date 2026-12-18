@@ -1,0 +1,65 @@
+# ADB 设备监视器
+
+实时显示 `adb devices -l` 的状态，提供网页完整面板和一个可置顶、可拖动的桌面悬浮小窗。Python 标准库实现，网页通过 SSE 推送更新，默认每 500ms 刷新一次。
+
+## 功能
+
+- 实时设备列表：序列号、型号、product、transport_id、USB/Wi-Fi、已连接时长
+- 状态统计：总数 / 在线 / 离线 / 未授权
+- 状态变化记录：接入、断开、状态切换
+- 刷新频率可调：250ms / 500ms / 1s / 2s
+- 网页支持搜索、复制序列号、查看 adb 原始输出
+- 悬浮窗：始终置顶、可拖动、可收起、右键调透明度与刷新率
+- “在线”文字每次刷新会消失一下再出现（窗口尺寸不变）
+
+## 直接使用（需要本机 Python 和 adb）
+
+```bat
+start.cmd        :: 启动网页后台并自动打开浏览器
+floating.cmd     :: 启动置顶悬浮窗
+```
+
+`floating.cmd` 会自动寻找带 tkinter 的 Python 解释器。如果找不到，请先安装 Python 3（勾选 tkinter）。
+
+## 配置
+
+首次运行会生成 `config.json`：
+
+```json
+{
+  "adb_path": "",
+  "interval_ms": 500
+}
+```
+
+`adb_path` 留空时自动查找系统里的 adb；也可以填绝对路径。可以把 `config.example.json` 复制成 `config.json` 作为起点。
+
+程序也支持包内自带的 adb：把 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll` 放到 `tools/` 目录，会优先使用。
+
+## 打包成免安装便携版
+
+需要安装 PyInstaller：
+
+```bat
+pip install pyinstaller
+pyinstaller --onefile --console  --name server   server.py
+pyinstaller --onefile --windowed --name floating floating.py
+```
+
+然后把 `server.exe`、`floating.exe`、`index.html`、`tools\adb.exe` 及两个 DLL、三个 `.cmd` 启动脚本和说明文件放进同一个文件夹，压缩即可分发。对方无需安装 Python 或 adb。
+
+## 文件说明
+
+| 文件 | 作用 |
+| --- | --- |
+| `server.py` | 后台轮询 adb，提供网页和 SSE 接口 |
+| `index.html` | 网页完整面板 |
+| `floating.py` | Tkinter 置顶悬浮窗 |
+| `launch_floating.py` | 寻找带 tkinter 的 Python 并启动悬浮窗 |
+| `start.cmd` / `floating.cmd` | Windows 启动脚本 |
+
+## 注意
+
+- 手机需开启「USB 调试」并在连接弹窗中点「允许」
+- 网页默认端口 8765，被占用时自动尝试到 8785
+- 悬浮窗同一时间只允许一个实例

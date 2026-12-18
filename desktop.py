@@ -24,6 +24,7 @@ if getattr(sys, "frozen", False):
 else:
     BASE = Path(__file__).resolve().parent
 CONFIG_PATH = BASE / "config.json"
+ICON_PATH = BASE / "adb_devices.ico"
 
 KNOWN_STATES = {
     "device", "offline", "unauthorized", "recovery", "sideload",
@@ -102,36 +103,61 @@ def format_duration(seconds):
 
 
 class Poller:
+    """Uses a persistent `adb track-devices` stream instead of spawning adb
+    repeatedly. A detailed `adb devices -l` runs only when devices change.
+    """
+
     def __init__(self, cfg):
         self.adb_path = cfg["adb_path"]
         self.interval_ms = cfg["interval_ms"]
         self.lock = threading.Condition()
+        self.refresh_lock = threading.Lock()
         self.seq = 0
         self.snapshot = self._empty("正在初始化...")
         self.since = {}
         self.prev_states = {}
         self.events = []
         self.running = True
-        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.track_proc = None
+        self.refresh_timer = None
+        self.thread = threading.Thread(target=self._track_loop, daemon=True)
 
     def start(self):
         self.thread.start()
+        self._refresh()
 
     def stop(self):
         self.running = False
+        with self.lock:
+            if self.refresh_timer:
+                self.refresh_timer.cancel()
+        if self.track_proc and self.track_proc.poll() is None:
+            try:
+                self.track_proc.terminate()
+            except Exception:
+                pass
 
     def get(self):
         with self.lock:
             return self.snapshot
 
     def configure(self, adb_path=None, interval_ms=None):
+        restart = False
         with self.lock:
             if adb_path is not None:
-                self.adb_path = resolve_path(adb_path)
-                self.since.clear()
-                self.prev_states.clear()
+                path = resolve_path(adb_path)
+                if path != self.adb_path:
+                    self.adb_path = path
+                    self.since.clear()
+                    self.prev_states.clear()
+                    restart = True
             if interval_ms is not None:
                 self.interval_ms = max(100, min(5000, int(interval_ms)))
+        if restart and self.track_proc and self.track_proc.poll() is None:
+            try:
+                self.track_proc.terminate()
+            except Exception:
+                pass
 
     def _empty(self, error):
         return {
@@ -144,9 +170,37 @@ class Poller:
             "devices": [], "events": [],
         }
 
-    def _loop(self):
+    def _track_loop(self):
         while self.running:
-            started = time.monotonic()
+            try:
+                flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                proc = subprocess.Popen(
+                    [self.adb_path, "track-devices"],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                    creationflags=flags,
+                )
+                self.track_proc = proc
+                for line in proc.stdout:
+                    if not self.running:
+                        break
+                    if line.strip():
+                        self._schedule_refresh()
+            except Exception:
+                pass
+            if not self.running:
+                break
+            time.sleep(1)
+
+    def _schedule_refresh(self):
+        with self.lock:
+            if self.refresh_timer:
+                self.refresh_timer.cancel()
+            self.refresh_timer = threading.Timer(0.06, self._refresh)
+            self.refresh_timer.start()
+
+    def _refresh(self):
+        with self.refresh_lock:
             try:
                 snap = self._poll()
             except Exception as exc:
@@ -155,8 +209,6 @@ class Poller:
                 self.seq += 1
                 snap["seq"] = self.seq
                 self.snapshot = snap
-                self.lock.notify_all()
-            time.sleep(max(0.02, self.interval_ms / 1000.0 - (time.monotonic() - started)))
 
     def _add_event(self, kind, serial, detail, now):
         self.events.append({
@@ -243,6 +295,7 @@ class App:
         self.poller = Poller(self.cfg)
         self.poller.start()
         self.last_seq = -1
+        self.next_flash = 0
         self.last_event_sig = None
         self.last_raw = None
         self.paused = False
@@ -254,6 +307,8 @@ class App:
 
         self.root = tk.Tk()
         self.root.title("ADB 设备监视器")
+        if ICON_PATH.is_file():
+            self.root.iconbitmap(str(ICON_PATH))
         self.root.configure(bg=LIGHT_BG)
         self.root.geometry("960x600")
         self.root.minsize(720, 420)
@@ -397,6 +452,8 @@ class App:
     def create_floating(self):
         f = tk.Toplevel(self.root)
         f.overrideredirect(True)
+        if ICON_PATH.is_file():
+            f.iconbitmap(str(ICON_PATH))
         f.configure(bg=DARK_BG)
         f.attributes("-alpha", float(self.cfg.get("float_alpha", 0.94)))
         f.attributes("-topmost", bool(self.cfg.get("float_topmost", True)))
@@ -614,7 +671,8 @@ class App:
             return
         counts = snap["counts"]
         self.set_text(self.f_summary, "%d 在线 / %d 台" % (counts["online"], counts["total"]))
-        self.set_text(self.f_rate, "%s · %dms" % (snap["time_str"], snap["interval_ms"]))
+        self.set_text(self.f_rate, "%s · %dms" %
+                      (time.strftime("%H:%M:%S"), self.poller.interval_ms))
         broken = bool(snap["error"]) or not snap["server_ok"]
         devices = [] if broken else snap["devices"][:10]
         serials = [d["serial"] for d in devices]
@@ -703,16 +761,20 @@ class App:
     def tick(self):
         try:
             snap = self.poller.get()
-            if not self.paused and snap["seq"] != self.last_seq:
-                self.last_seq = snap["seq"]
-                self.latest = snap
-                self.render_main(snap)
-                self.render_float(snap)
-            elif not self.paused and snap["seq"] == self.last_seq:
-                self.update_durations()
+            if not self.paused:
+                if snap["seq"] != self.last_seq:
+                    self.last_seq = snap["seq"]
+                    self.latest = snap
+                    self.render_main(snap)
+                now_mono = time.monotonic()
+                if now_mono >= self.next_flash:
+                    self.next_flash = now_mono + self.poller.interval_ms / 1000.0
+                    if self.latest:
+                        self.render_float(self.latest)
+                    self.update_durations()
         except Exception as exc:
             self.status.config(text="刷新异常: %s" % type(exc).__name__)
-        self.root.after(100, self.tick)
+        self.root.after(60, self.tick)
 
     def update_durations(self):
         if not self.latest:

@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+config.json
+floating_config.json
+port.txt
+*.exe
+*.zip
+build/
+dist/
+*.spec
+tools/

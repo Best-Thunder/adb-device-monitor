@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADB 设备监视器</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --surface: #ffffff;
+    --surface-2: #f8fafc;
+    --border: #e3e8ef;
+    --text: #1e293b;
+    --muted: #64748b;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --green: #16a34a;
+    --green-soft: #dcfce7;
+    --red: #dc2626;
+    --red-soft: #fee2e2;
+    --amber: #d97706;
+    --amber-soft: #fef3c7;
+    --slate: #64748b;
+    --shadow: 0 1px 3px rgba(15, 23, 42, .06), 0 8px 24px rgba(15, 23, 42, .04);
+    --mono: Consolas, "Cascadia Code", "SFMono-Regular", monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    font-size: 14px; line-height: 1.5;
+  }
+  .app { max-width: 1220px; margin: 0 auto; padding: 28px 24px 40px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -.3px; }
+  .subtitle { color: var(--muted); margin-top: 4px; font-size: 13px; }
+  .conn { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--slate); }
+  .conn.live .dot { background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); }
+  .conn.down .dot { background: var(--red); box-shadow: 0 0 0 4px var(--red-soft); }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 12px 14px; box-shadow: var(--shadow); margin-bottom: 16px;
+  }
+  .label { color: var(--muted); font-size: 12px; margin-right: 2px; }
+  .segmented { display: inline-flex; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 3px; }
+  .segmented button {
+    border: 0; background: transparent; color: var(--muted); cursor: pointer;
+    padding: 5px 11px; border-radius: 6px; font-size: 12px; font-family: var(--mono);
+  }
+  .segmented button.active { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px rgba(15,23,42,.1); }
+  .btn {
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    border-radius: 9px; padding: 6px 12px; font-size: 12px; cursor: pointer;
+  }
+  .btn:hover { border-color: #cbd5e1; background: var(--surface-2); }
+  .btn.primary { color: var(--accent); border-color: #bfdbfe; background: var(--accent-soft); }
+  input[type="text"], input[type="number"] {
+    border: 1px solid var(--border); border-radius: 9px; padding: 6px 10px;
+    font-size: 12px; color: var(--text); background: var(--surface); outline: none;
+  }
+  input:focus { border-color: #93c5fd; box-shadow: 0 0 0 3px var(--accent-soft); }
+  #search { width: 190px; }
+  .spacer { flex: 1; }
+  .settings {
+    display: none; width: 100%; border-top: 1px solid var(--border);
+    padding-top: 12px; margin-top: 2px; gap: 10px; align-items: center; flex-wrap: wrap;
+  }
+  .settings.open { display: flex; }
+  #adbPath { width: min(560px, 100%); font-family: var(--mono); }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .stat {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 14px 16px; box-shadow: var(--shadow); position: relative; overflow: hidden;
+  }
+  .stat::after {
+    content: ""; position: absolute; right: -18px; top: -18px;
+    width: 64px; height: 64px; border-radius: 50%; background: var(--surface-2);
+  }
+  .stat .name { color: var(--muted); font-size: 12px; }
+  .stat .num { font-size: 30px; font-weight: 650; letter-spacing: -1px; margin-top: 2px; }
+  .stat.online .num { color: var(--green); }
+  .stat.offline .num { color: var(--red); }
+  .stat.auth .num { color: var(--amber); }
+
+  .banner {
+    display: none; margin-bottom: 14px; padding: 10px 14px; border-radius: 10px;
+    background: var(--red-soft); color: #991b1b; font-size: 13px;
+  }
+  .banner.show { display: block; }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+  .panel {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; box-shadow: var(--shadow); overflow: hidden;
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 16px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 13px;
+  }
+  .panel-head .hint { font-weight: 400; color: var(--muted); font-size: 11px; }
+  #deviceList { padding: 12px; display: grid; gap: 10px; min-height: 120px; }
+  .empty { color: var(--muted); text-align: center; padding: 36px 12px; font-size: 13px; }
+
+  .card {
+    border: 1px solid var(--border); border-radius: 11px; padding: 12px 14px;
+    background: var(--surface); transition: border-color .2s, box-shadow .2s;
+  }
+  .card:hover { border-color: #cbd5e1; box-shadow: 0 4px 14px rgba(15,23,42,.06); }
+  .card-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .card .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--slate); }
+  .serial { font-family: var(--mono); font-size: 14px; font-weight: 600; user-select: all; }
+  .tag {
+    font-size: 11px; padding: 1px 7px; border-radius: 20px;
+    background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+  }
+  .tag.wifi { background: var(--accent-soft); color: var(--accent); border-color: #bfdbfe; }
+  .state {
+    margin-left: auto; font-size: 11px; font-weight: 600;
+    padding: 3px 9px; border-radius: 20px; background: var(--surface-2); color: var(--slate);
+  }
+  .copy { border: 0; background: transparent; color: var(--accent); cursor: pointer; font-size: 11px; padding: 2px 4px; }
+  .copy:hover { text-decoration: underline; }
+  .card-body { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; }
+  .kv { font-size: 12px; color: var(--muted); }
+  .kv b { color: var(--text); font-weight: 500; font-family: var(--mono); margin-left: 6px; }
+  .card-foot {
+    margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--border);
+    display: flex; justify-content: space-between; font-size: 11px; color: var(--muted);
+  }
+  .duration { font-family: var(--mono); }
+  [data-state="device"] .dot { background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); }
+  [data-state="device"] .state { background: var(--green-soft); color: var(--green); }
+  [data-state="offline"] .dot { background: var(--red); box-shadow: 0 0 0 4px var(--red-soft); }
+  [data-state="offline"] .state { background: var(--red-soft); color: var(--red); }
+  [data-state="unauthorized"] .dot { background: var(--amber); box-shadow: 0 0 0 4px var(--amber-soft); }
+  [data-state="unauthorized"] .state { background: var(--amber-soft); color: var(--amber); }
+
+  #eventList { list-style: none; margin: 0; padding: 8px 12px 12px; max-height: 360px; overflow: auto; }
+  #eventList li { display: flex; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--surface-2); font-size: 12px; }
+  #eventList li:last-child { border-bottom: 0; }
+  .ev-time { color: var(--muted); font-family: var(--mono); font-size: 11px; flex: none; padding-top: 1px; }
+  .ev-kind { flex: none; font-size: 11px; font-weight: 600; }
+  .ev-kind.connected { color: var(--green); }
+  .ev-kind.disconnected { color: var(--red); }
+  .ev-kind.changed { color: var(--amber); }
+  .ev-body { min-width: 0; }
+  .ev-serial { font-family: var(--mono); user-select: all; }
+  .ev-detail { color: var(--muted); font-size: 11px; }
+
+  details.raw { margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  details.raw summary { cursor: pointer; padding: 10px 16px; font-size: 12px; color: var(--muted); }
+  details.raw pre {
+    margin: 0; padding: 0 16px 14px; overflow: auto; max-height: 220px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: pre-wrap;
+  }
+  footer { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 16px; color: var(--muted); font-size: 11px; }
+  footer code { font-family: var(--mono); }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>ADB 设备监视器</h1>
+      <div class="subtitle">实时轮询 <code>adb devices -l</code>，设备接入、断开与状态变化即时可见</div>
+    </div>
+    <div class="conn down" id="connStatus"><span class="dot"></span><span id="connText">连接中...</span></div>
+  </header>
+
+  <section class="toolbar">
+    <span class="label">刷新频率</span>
+    <div class="segmented" id="intervalGroup">
+      <button data-ms="250">250ms</button>
+      <button data-ms="500" class="active">500ms</button>
+      <button data-ms="1000">1s</button>
+      <button data-ms="2000">2s</button>
+    </div>
+    <button class="btn" id="pauseBtn">暂停显示</button>
+    <span class="spacer"></span>
+    <input type="text" id="search" placeholder="搜索序列号 / 型号...">
+    <button class="btn" id="settingsBtn">设置</button>
+    <button class="btn primary" id="floatBtn">打开悬浮窗</button>
+    <button class="btn primary" id="copyAllBtn">复制全部序列号</button>
+    <div class="settings" id="settingsPanel">
+      <span class="label">adb 路径</span>
+      <input type="text" id="adbPath" spellcheck="false">
+      <button class="btn primary" id="applyBtn">应用并重启轮询</button>
+    </div>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><div class="name">设备总数</div><div class="num" id="totalCount">0</div></div>
+    <div class="stat online"><div class="name">在线可用</div><div class="num" id="onlineCount">0</div></div>
+    <div class="stat offline"><div class="name">离线</div><div class="num" id="offlineCount">0</div></div>
+    <div class="stat auth"><div class="name">未授权 / 其他</div><div class="num" id="authCount">0</div></div>
+  </section>
+
+  <div class="banner" id="banner"></div>
+
+  <div class="layout">
+    <section class="panel">
+      <div class="panel-head"><span>设备列表</span><span class="hint" id="listHint">等待数据...</span></div>
+      <div id="deviceList"><div class="empty">正在读取 adb devices ...</div></div>
+    </section>
+    <aside class="panel">
+      <div class="panel-head"><span>状态变化记录</span><span class="hint">最近 25 条</span></div>
+      <ul id="eventList"><li style="color:var(--muted)">暂无变化</li></ul>
+    </aside>
+  </div>
+
+  <details class="raw">
+    <summary>查看 adb 原始输出</summary>
+    <pre id="rawOut"></pre>
+  </details>
+
+  <footer>
+    <span>adb: <code id="footAdb">-</code></span>
+    <span>最近更新: <code id="footTime">-</code></span>
+    <span>轮询次数: <code id="footSeq">0</code></span>
+    <span>页面暂停时后台仍继续轮询</span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const cards = new Map();
+  let latest = null;
+  let paused = false;
+
+  const kindMap = { "接入": "connected", "断开": "disconnected", "状态变化": "changed" };
+
+  function formatDuration(seconds) {
+    seconds = Math.max(0, Math.floor(seconds));
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    const s = seconds % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function createCard(device) {
+    const el = document.createElement("article");
+    el.className = "card";
+    el.innerHTML =
+      '<div class="card-head">' +
+        '<span class="dot"></span>' +
+        '<span class="serial"></span>' +
+        '<span class="tag conn-tag"></span>' +
+        '<span class="state"></span>' +
+        '<button class="copy">复制</button>' +
+      '</div>' +
+      '<div class="card-body">' +
+        '<span class="kv">型号<b class="model"></b></span>' +
+        '<span class="kv">产品<b class="product"></b></span>' +
+        '<span class="kv">设备<b class="device"></b></span>' +
+        '<span class="kv">transport<b class="transport"></b></span>' +
+      '</div>' +
+      '<div class="card-foot"><span class="duration"></span><span class="since"></span></div>';
+    return el;
+  }
+
+  function updateCard(el, device, now) {
+    el.dataset.state = device.state;
+    el.querySelector(".serial").textContent = device.serial;
+    const connTag = el.querySelector(".conn-tag");
+    connTag.textContent = device.connection;
+    connTag.className = "tag conn-tag" + (device.connection === "Wi-Fi" ? " wifi" : "");
+    el.querySelector(".state").textContent = device.state_label;
+    el.querySelector(".model").textContent = device.model || "-";
+    el.querySelector(".product").textContent = device.product || "-";
+    el.querySelector(".device").textContent = device.device || "-";
+    el.querySelector(".transport").textContent = device.transport_id || "-";
+    el.querySelector(".duration").textContent = "已连接 " + formatDuration(now - device.since);
+    el.querySelector(".since").textContent = new Date(device.since * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+  }
+
+  function renderDevices(data, now) {
+    const list = $("deviceList");
+    const keyword = $("search").value.trim().toLowerCase();
+    const visible = data.devices.filter((d) =>
+      !keyword || (d.serial + " " + d.model + " " + d.product).toLowerCase().includes(keyword)
+    );
+    const seen = new Set();
+    visible.forEach((device) => {
+      seen.add(device.serial);
+      let el = cards.get(device.serial);
+      if (!el) {
+        el = createCard(device);
+        cards.set(device.serial, el);
+      }
+      updateCard(el, device, now);
+      list.appendChild(el); // also keeps the desired order
+    });
+    for (const [serial, el] of cards) {
+      if (!seen.has(serial)) { el.remove(); cards.delete(serial); }
+    }
+    if (!visible.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = data.devices.length ? "没有匹配的设备" : "未检测到已连接的设备";
+      list.appendChild(empty);
+    }
+    $("listHint").textContent = `${visible.length} / ${data.devices.length} 台`;
+  }
+
+  function renderEvents(data) {
+    const list = $("eventList");
+    list.innerHTML = "";
+    if (!data.events.length) {
+      const li = document.createElement("li");
+      li.style.color = "var(--muted)";
+      li.textContent = "暂无变化";
+      list.appendChild(li);
+      return;
+    }
+    data.events.forEach((ev) => {
+      const li = document.createElement("li");
+      li.innerHTML =
+        '<span class="ev-time"></span>' +
+        '<span class="ev-kind"></span>' +
+        '<span class="ev-body"><div class="ev-serial"></div><div class="ev-detail"></div></span>';
+      li.querySelector(".ev-time").textContent = ev.time;
+      const kind = li.querySelector(".ev-kind");
+      kind.textContent = ev.kind;
+      kind.className = "ev-kind " + (kindMap[ev.kind] || "changed");
+      li.querySelector(".ev-serial").textContent = ev.serial;
+      li.querySelector(".ev-detail").textContent = ev.detail;
+      list.appendChild(li);
+    });
+  }
+
+  function render(data) {
+    const now = Date.now() / 1000;
+    $("totalCount").textContent = data.counts.total;
+    $("onlineCount").textContent = data.counts.online;
+    $("offlineCount").textContent = data.counts.offline;
+    $("authCount").textContent = data.counts.unauthorized + data.counts.other;
+    renderDevices(data, now);
+    renderEvents(data);
+    $("rawOut").textContent = data.raw || "(空)";
+    $("footAdb").textContent = data.adb_path;
+    $("footTime").textContent = data.time_str;
+    $("footSeq").textContent = data.seq;
+    $("adbPath").value = data.adb_path;
+    markInterval(data.interval_ms);
+    const banner = $("banner");
+    if (data.error || !data.server_ok) {
+      banner.textContent = "adb 调用异常: " + (data.error || "返回码非 0，请检查 adb server 是否已启动");
+      banner.classList.add("show");
+    } else {
+      banner.classList.remove("show");
+    }
+  }
+
+  function markInterval(ms) {
+    document.querySelectorAll("#intervalGroup button").forEach((b) => {
+      b.classList.toggle("active", Number(b.dataset.ms) === Number(ms));
+    });
+  }
+
+  async function postConfig(payload) {
+    const res = await fetch("/api/config", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    return res.json();
+  }
+
+  $("intervalGroup").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-ms]");
+    if (!btn) return;
+    await postConfig({ interval_ms: Number(btn.dataset.ms) });
+    markInterval(Number(btn.dataset.ms));
+  });
+
+  $("pauseBtn").addEventListener("click", () => {
+    paused = !paused;
+    $("pauseBtn").textContent = paused ? "继续显示" : "暂停显示";
+    $("pauseBtn").classList.toggle("primary", paused);
+    if (!paused && latest) render(latest);
+  });
+
+  $("search").addEventListener("input", () => { if (latest && !paused) render(latest); });
+  $("settingsBtn").addEventListener("click", () => $("settingsPanel").classList.toggle("open"));
+  $("floatBtn").addEventListener("click", async () => {
+    const btn = $("floatBtn");
+    btn.textContent = "启动中...";
+    try {
+      const result = await fetch("/api/floating", { method: "POST" }).then((r) => r.json());
+      btn.textContent = result.ok ? "已打开悬浮窗" : "启动失败";
+    } catch (e) {
+      btn.textContent = "启动失败";
+    }
+    setTimeout(() => { btn.textContent = "打开悬浮窗"; }, 1800);
+  });
+  $("applyBtn").addEventListener("click", async () => {
+    const path = $("adbPath").value.trim();
+    if (!path) return;
+    const result = await postConfig({ adb_path: path });
+    if (!result.ok) alert("设置失败: " + result.error);
+  });
+
+  async function copyText(text) {
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) {
+      const ta = document.createElement("textarea");
+      ta.value = text; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); ta.remove();
+    }
+  }
+
+  $("copyAllBtn").addEventListener("click", () => {
+    if (!latest) return;
+    copyText(latest.devices.map((d) => d.serial).join("\n"));
+  });
+
+  $("deviceList").addEventListener("click", (e) => {
+    const btn = e.target.closest(".copy");
+    if (!btn) return;
+    const serial = btn.closest(".card").querySelector(".serial").textContent;
+    copyText(serial);
+    btn.textContent = "已复制";
+    setTimeout(() => { btn.textContent = "复制"; }, 900);
+  });
+
+  const source = new EventSource("/api/stream");
+  source.onopen = () => {
+    $("connStatus").className = "conn live";
+    $("connText").textContent = "实时更新中";
+  };
+  source.onerror = () => {
+    $("connStatus").className = "conn down";
+    $("connText").textContent = "连接中断，重试中";
+  };
+  source.onmessage = (e) => {
+    const data = JSON.parse(e.data);
+    latest = data;
+    if (!paused) render(data);
+  };
+
+  setInterval(() => {
+    if (latest && !paused) {
+      const now = Date.now() / 1000;
+      document.querySelectorAll("#deviceList .card").forEach((el) => {
+        const device = latest.devices.find((d) => d.serial === el.dataset.serial);
+        if (device) el.querySelector(".duration").textContent = "已连接 " + formatDuration(now - device.since);
+      });
+    }
+  }, 1000);
+})();
+</script>
+</body>
+</html>
